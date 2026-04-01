@@ -3,25 +3,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
 import FacultyDashboard from "./pages/FacultyDashboard";
-
-function ProtectedRoute({ children, allowedRole }) {
-  const user = JSON.parse(localStorage.getItem("user") || "null");
-
-  if (!user) {
-    return <Navigate to="/" replace />;
-  }
-
-  if (allowedRole && user.role !== allowedRole) {
-    return (
-      <Navigate
-        to={user.role === "faculty" ? "/faculty" : "/dashboard"}
-        replace
-      />
-    );
-  }
-
-  return children;
-}
+import ProtectedRoute from "./components/common/ProtectedRoute";
 
 function App() {
   return (

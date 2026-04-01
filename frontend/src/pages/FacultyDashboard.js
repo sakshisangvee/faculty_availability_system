@@ -1,17 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import axios from "axios";
 import { io } from "socket.io-client";
-import { API_URL, getAuthHeaders } from "../config";
-
-const statusColors = {
-  available: "#2e7d32",
-  busy: "#ef6c00",
-  in_class: "#1565c0",
-  not_available: "#c62828",
-  pending: "#ef6c00",
-  accepted: "#2e7d32",
-  rejected: "#c62828",
-};
+import api from "../services/api";
+import { API_URL } from "../config";
+import { formatStatus, formatDisplayDate, formatDisplayDateTime, statusColors } from "../utils/format";
 
 const statusOptions = [
   { value: "available", label: "Available" },
@@ -20,55 +11,11 @@ const statusOptions = [
   { value: "not_available", label: "Not Available" },
 ];
 
-const formatStatus = (value = "") =>
-  value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 const getLocalDateValue = () => {
   const now = new Date();
   const timezoneOffset = now.getTimezoneOffset() * 60000;
   return new Date(now.getTime() - timezoneOffset).toISOString().slice(0, 10);
-};
-
-const formatDisplayDate = (value, includeWeekday = false) => {
-  if (!value) {
-    return "Date not set";
-  }
-
-  const parsedValue =
-    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? new Date(`${value}T00:00:00`)
-      : new Date(value);
-
-  if (Number.isNaN(parsedValue.getTime())) {
-    return String(value);
-  }
-
-  return parsedValue.toLocaleDateString("en-GB", {
-    weekday: includeWeekday ? "long" : undefined,
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  });
-};
-
-const formatDisplayDateTime = (value) => {
-  if (!value) {
-    return "Time not scheduled";
-  }
-
-  const parsedValue = new Date(value);
-
-  if (Number.isNaN(parsedValue.getTime())) {
-    return String(value);
-  }
-
-  return parsedValue.toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 };
 
 function FacultyDashboard() {
@@ -93,58 +40,44 @@ function FacultyDashboard() {
 
   const fetchProfile = useCallback(async () => {
     try {
-      const res = await axios.get(`${API_URL}/api/auth/me`, {
-        headers: getAuthHeaders(),
-      });
-      setProfile(res.data.user);
-      localStorage.setItem("user", JSON.stringify(res.data.user));
+      const res = await api.fetchProfile();
+      setProfile(res.user);
+      localStorage.setItem("user", JSON.stringify(res.user));
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   }, []);
 
   const fetchAvailability = useCallback(async () => {
-    if (!storedUser?.id) {
-      return;
-    }
+    if (!storedUser?.id) return;
 
     try {
-      const res = await axios.get(`${API_URL}/api/availability/faculty/${storedUser.id}`, {
-        headers: getAuthHeaders(),
-      });
-      setAvailability(res.data);
+      const data = await api.getFacultyAvailability(storedUser.id);
+      setAvailability(data);
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   }, [storedUser?.id]);
 
   const fetchRequests = useCallback(async () => {
-    if (!storedUser?.id) {
-      return;
-    }
+    if (!storedUser?.id) return;
 
     try {
-      const res = await axios.get(`${API_URL}/api/appointments/faculty/${storedUser.id}`, {
-        headers: getAuthHeaders(),
-      });
-      setRequests(res.data);
+      const data = await api.getFacultyAppointments(storedUser.id);
+      setRequests(data);
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   }, [storedUser?.id]);
 
   const fetchNotifications = useCallback(async () => {
-    if (!storedUser?.id) {
-      return;
-    }
+    if (!storedUser?.id) return;
 
     try {
-      const res = await axios.get(`${API_URL}/api/notifications/${storedUser.id}`, {
-        headers: getAuthHeaders(),
-      });
-      setNotifications(res.data);
+      const data = await api.getNotifications(storedUser.id);
+      setNotifications(data);
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   }, [storedUser?.id]);
 
@@ -184,9 +117,7 @@ function FacultyDashboard() {
     event.preventDefault();
 
     try {
-      await axios.post(`${API_URL}/api/availability/add`, slotForm, {
-        headers: getAuthHeaders(),
-      });
+      await api.addAvailabilitySlot(slotForm);
       alert("Time slot saved successfully");
       fetchAvailability();
     } catch (error) {
@@ -196,24 +127,29 @@ function FacultyDashboard() {
 
   const updateAvailabilityStatus = async (id, status) => {
     try {
-      await axios.put(
-        `${API_URL}/api/availability/${id}`,
-        { status },
-        { headers: getAuthHeaders() }
-      );
+      await api.updateAvailabilitySlot(id, status);
       fetchAvailability();
     } catch (error) {
       alert(error.response?.data?.message || "Error updating slot");
     }
   };
 
+  const deleteSlot = async (id) => {
+    const shouldDelete = window.confirm("Do you want to delete this time slot?");
+    if (!shouldDelete) return;
+
+    try {
+      await api.deleteAvailabilitySlot(id);
+      alert("Time slot deleted successfully");
+      fetchAvailability();
+    } catch (error) {
+      alert(error.response?.data?.message || "Error deleting time slot");
+    }
+  };
+
   const updateRequestStatus = async (id, status) => {
     try {
-      await axios.put(
-        `${API_URL}/api/appointments/${id}`,
-        { status },
-        { headers: getAuthHeaders() }
-      );
+      await api.updateAppointmentStatus(id, status);
       alert(`Request ${status}`);
       fetchRequests();
       fetchNotifications();
@@ -225,14 +161,10 @@ function FacultyDashboard() {
   const deleteRequest = async (id) => {
     const shouldDelete = window.confirm("Do you want to delete this request?");
 
-    if (!shouldDelete) {
-      return;
-    }
+    if (!shouldDelete) return;
 
     try {
-      await axios.delete(`${API_URL}/api/appointments/${id}`, {
-        headers: getAuthHeaders(),
-      });
+      await api.deleteAppointment(id);
       alert("Request deleted successfully");
       fetchRequests();
       fetchNotifications();
@@ -243,14 +175,10 @@ function FacultyDashboard() {
 
   const markAsRead = async (id) => {
     try {
-      await axios.put(
-        `${API_URL}/api/notifications/${id}/read`,
-        {},
-        { headers: getAuthHeaders() }
-      );
+      await api.markNotificationRead(id);
       fetchNotifications();
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   };
 
@@ -415,29 +343,16 @@ function FacultyDashboard() {
                   </option>
                 ))}
               </select>
+              <button
+                style={{ ...styles.smallActionBtn, background: "#c62828", color: "#fff", marginTop: "10px" }}
+                onClick={() => deleteSlot(slot.id)}
+              >
+                Delete slot
+              </button>
             </div>
           ))}
         </div>
       </section>
-
-      <div style={styles.layoutGrid}>
-        <section style={styles.panel}>
-          <h3>🗓️ Weekly Schedule View</h3>
-          {Object.keys(weeklySchedule).length === 0 ? (
-            <p>No schedule added yet.</p>
-          ) : (
-            Object.entries(weeklySchedule).map(([date, slots]) => (
-              <div key={date} style={styles.weekBlock}>
-                <strong>{formatDisplayDate(date, true)}</strong>
-                {slots.map((slot) => (
-                  <p key={slot.id} style={{ margin: "6px 0" }}>
-                    {String(slot.start_time).slice(0, 5)} - {String(slot.end_time).slice(0, 5)} • {formatStatus(slot.status)}
-                  </p>
-                ))}
-              </div>
-            ))
-          )}
-        </section>
 
         <section style={styles.panel}>
           <h3>🔔 Notifications</h3>
@@ -457,7 +372,6 @@ function FacultyDashboard() {
             ))
           )}
         </section>
-      </div>
     </div>
   );
 }

@@ -1,72 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import axios from "axios";
 import { io } from "socket.io-client";
-import { API_URL, getAuthHeaders } from "../config";
-
-const statusColors = {
-  available: "#2e7d32",
-  busy: "#ef6c00",
-  in_class: "#1565c0",
-  not_available: "#c62828",
-  pending: "#ef6c00",
-  accepted: "#2e7d32",
-  rejected: "#c62828",
-};
-
-const formatStatus = (value = "") =>
-  value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-
-const formatDisplayDate = (value) => {
-  if (!value) {
-    return "Date not set";
-  }
-
-  const parsedValue =
-    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? new Date(`${value}T00:00:00`)
-      : new Date(value);
-
-  if (Number.isNaN(parsedValue.getTime())) {
-    return String(value);
-  }
-
-  return parsedValue.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  });
-};
-
-const formatDisplayDateTime = (value) => {
-  if (!value) {
-    return "Time not scheduled";
-  }
-
-  const parsedValue = new Date(value);
-
-  if (Number.isNaN(parsedValue.getTime())) {
-    return String(value);
-  }
-
-  return parsedValue.toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
-
-const formatSlot = (slot) => {
-  if (!slot?.date || !slot?.start_time || !slot?.end_time) {
-    return "No time slot added yet";
-  }
-
-  const slotDate = formatDisplayDate(slot.date);
-  const start = String(slot.start_time).slice(0, 5);
-  const end = String(slot.end_time).slice(0, 5);
-  return `${slotDate} • ${start} - ${end}`;
-};
+import api from "../services/api";
+import { API_URL } from "../config";
+import {
+  formatStatus,
+  formatDisplayDate,
+  formatDisplayDateTime,
+  formatSlot,
+  statusColors,
+} from "../utils/format";
 
 function Dashboard() {
   const user = JSON.parse(localStorage.getItem("user") || "null");
@@ -95,45 +37,34 @@ function Dashboard() {
       const params = Object.fromEntries(
         Object.entries(filters).filter(([, value]) => value)
       );
-      const res = await axios.get(`${API_URL}/api/auth/faculty-directory`, {
-        params,
-        headers: getAuthHeaders(),
-      });
-      setFaculty(res.data);
+      const data = await api.getFacultyDirectory(params);
+      setFaculty(data);
     } catch (error) {
-      console.log(error);
+      console.error(error);
     } finally {
       setLoading(false);
     }
   }, [filters]);
 
   const fetchRequests = useCallback(async () => {
-    if (!user?.id) {
-      return;
-    }
+    if (!user?.id) return;
 
     try {
-      const res = await axios.get(`${API_URL}/api/appointments/student/${user.id}`, {
-        headers: getAuthHeaders(),
-      });
-      setRequests(res.data);
+      const data = await api.getStudentAppointments(user.id);
+      setRequests(data);
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   }, [user?.id]);
 
   const fetchNotifications = useCallback(async () => {
-    if (!user?.id) {
-      return;
-    }
+    if (!user?.id) return;
 
     try {
-      const res = await axios.get(`${API_URL}/api/notifications/${user.id}`, {
-        headers: getAuthHeaders(),
-      });
-      setNotifications(res.data);
+      const data = await api.getNotifications(user.id);
+      setNotifications(data);
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   }, [user?.id]);
 
@@ -191,19 +122,13 @@ function Dashboard() {
       const hasScheduledSlot =
         slot.status === "available" && slot.date && slot.start_time && slot.end_time;
 
-      await axios.post(
-        `${API_URL}/api/appointments/create`,
-        {
-          faculty_id: slot.faculty_id,
-          message: notes[slot.faculty_id] || "Need help with consultation",
-          scheduled_time: hasScheduledSlot
-            ? `${String(slot.date).slice(0, 10)} ${String(slot.start_time).slice(0, 8)}`
-            : null,
-        },
-        {
-          headers: getAuthHeaders(),
-        }
-      );
+      await api.createAppointment({
+        faculty_id: slot.faculty_id,
+        message: notes[slot.faculty_id] || "Need help with consultation",
+        scheduled_time: hasScheduledSlot
+          ? `${String(slot.date).slice(0, 10)} ${String(slot.start_time).slice(0, 8)}`
+          : null,
+      });
 
       alert("Appointment requested successfully");
       setNotes((prev) => ({ ...prev, [slot.faculty_id]: "" }));
@@ -217,14 +142,10 @@ function Dashboard() {
   const deleteRequest = async (id) => {
     const shouldDelete = window.confirm("Do you want to delete this request?");
 
-    if (!shouldDelete) {
-      return;
-    }
+    if (!shouldDelete) return;
 
     try {
-      await axios.delete(`${API_URL}/api/appointments/${id}`, {
-        headers: getAuthHeaders(),
-      });
+      await api.deleteAppointment(id);
       alert("Request deleted successfully");
       fetchRequests();
       fetchNotifications();
@@ -235,14 +156,10 @@ function Dashboard() {
 
   const markAsRead = async (id) => {
     try {
-      await axios.put(
-        `${API_URL}/api/notifications/${id}/read`,
-        {},
-        { headers: getAuthHeaders() }
-      );
+      await api.markNotificationRead(id);
       fetchNotifications();
     } catch (error) {
-      console.log(error);
+      console.error(error);
     }
   };
 
