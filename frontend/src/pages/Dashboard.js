@@ -80,6 +80,7 @@ function Dashboard() {
     status: "",
   });
   const [loading, setLoading] = useState(false);
+  const [currentTime, setCurrentTime] = useState(new Date());
 
   const logout = () => {
     localStorage.removeItem("user");
@@ -141,6 +142,11 @@ function Dashboard() {
   }, [fetchFaculty]);
 
   useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     if (!user?.id) {
       return undefined;
     }
@@ -182,14 +188,17 @@ function Dashboard() {
 
   const bookAppointment = async (slot) => {
     try {
+      const hasScheduledSlot =
+        slot.status === "available" && slot.date && slot.start_time && slot.end_time;
+
       await axios.post(
         `${API_URL}/api/appointments/create`,
         {
           faculty_id: slot.faculty_id,
           message: notes[slot.faculty_id] || "Need help with consultation",
-          scheduled_time: `${String(slot.date).slice(0, 10)} ${String(
-            slot.start_time
-          ).slice(0, 8)}`,
+          scheduled_time: hasScheduledSlot
+            ? `${String(slot.date).slice(0, 10)} ${String(slot.start_time).slice(0, 8)}`
+            : null,
         },
         {
           headers: getAuthHeaders(),
@@ -245,6 +254,7 @@ function Dashboard() {
         <div>
           <h2 style={styles.title}>🎓 Student Dashboard</h2>
           <p style={styles.subtitle}>Welcome, {user?.name}</p>
+          <p style={styles.subtitle}>Current Time: {currentTime.toLocaleString()}</p>
         </div>
         <button style={styles.logoutBtn} onClick={logout}>
           Logout
@@ -323,7 +333,8 @@ function Dashboard() {
           <div style={styles.cardContainer}>
             {faculty.length === 0 && <p>No registered faculty match the selected filters.</p>}
             {faculty.map((slot) => {
-              const canRequest =
+              const canRequest = Boolean(notes[slot.faculty_id]?.trim());
+              const hasScheduledSlot =
                 slot.status === "available" && slot.date && slot.start_time && slot.end_time;
 
               return (
@@ -339,7 +350,7 @@ function Dashboard() {
                     </span>
                   </p>
 
-                  <textarea
+                      <textarea
                     style={styles.textarea}
                     placeholder="Add a short reason for your request"
                     value={notes[slot.faculty_id] || ""}
@@ -357,7 +368,9 @@ function Dashboard() {
                       cursor: canRequest ? "pointer" : "not-allowed",
                     }}
                   >
-                    {canRequest ? "Send Request" : "Waiting for Availability"}
+                    {slot.status === "available"
+                      ? "Send Request"
+                      : "Send Message (faculty unavailable)"}
                   </button>
                 </div>
               );

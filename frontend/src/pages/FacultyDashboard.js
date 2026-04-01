@@ -77,6 +77,7 @@ function FacultyDashboard() {
   const [availability, setAvailability] = useState([]);
   const [requests, setRequests] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [currentTime, setCurrentTime] = useState(new Date());
   const [slotForm, setSlotForm] = useState({
     date: getLocalDateValue(),
     start_time: "10:00",
@@ -146,6 +147,11 @@ function FacultyDashboard() {
       console.log(error);
     }
   }, [storedUser?.id]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     fetchProfile();
@@ -273,6 +279,7 @@ function FacultyDashboard() {
         <div>
           <h2 style={styles.title}>👩‍🏫 Faculty Dashboard</h2>
           <p style={styles.subtitle}>Welcome, {profile?.name}</p>
+          <p style={styles.subtitle}>Current Time: {currentTime.toLocaleString()}</p>
         </div>
         <button style={styles.logoutBtn} onClick={logout}>
           Logout

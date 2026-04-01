@@ -21,8 +21,12 @@ router.post("/create", authenticateToken, async (req, res) => {
     return res.status(403).json({ message: "Only students can send requests" });
   }
 
-  if (!faculty_id || !scheduled_time) {
-    return res.status(400).json({ message: "Faculty and schedule are required" });
+  if (!faculty_id) {
+    return res.status(400).json({ message: "Faculty is required" });
+  }
+
+  if (!message || !String(message).trim()) {
+    return res.status(400).json({ message: "Message is required" });
   }
 
   try {
@@ -38,13 +42,19 @@ router.post("/create", authenticateToken, async (req, res) => {
     await db.query(
       `INSERT INTO appointments (student_id, faculty_id, message, scheduled_time, status)
        VALUES (?, ?, ?, ?, 'pending')`,
-      [req.user.id, faculty_id, message || "Need help", scheduled_time]
+      [
+        req.user.id,
+        faculty_id,
+        message.trim(),
+        scheduled_time ? scheduled_time : null,
+      ]
     );
 
-    await createNotification(
-      faculty_id,
-      `New appointment request received for ${scheduled_time}.`
-    );
+    const notificationMessage = scheduled_time
+      ? `New appointment request received for ${scheduled_time}.`
+      : `A student sent you a message while you're currently unavailable.`;
+
+    await createNotification(faculty_id, notificationMessage);
 
     req.io?.emit("appointmentsUpdated", {
       facultyId: Number(faculty_id),

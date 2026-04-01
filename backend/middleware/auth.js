@@ -16,7 +16,7 @@ const authenticateToken = (req, res, next) => {
     req.user = jwt.verify(token, JWT_SECRET);
     next();
   } catch (error) {
-    return res.status(403).json({ message: "Invalid or expired token" });
+    return res.status(403).json({ message: "Invalid or expired token" });  
   }
 };
 
