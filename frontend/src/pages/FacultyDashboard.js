@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useToast } from "../components/common/Toast";
 import { io } from "socket.io-client";
 import api from "../services/api";
 import { API_URL } from "../config";
@@ -19,6 +20,7 @@ const getLocalDateValue = () => {
 };
 
 function FacultyDashboard() {
+  const { showToast } = useToast();
   const storedUser = JSON.parse(localStorage.getItem("user") || "null");
   const [profile, setProfile] = useState(storedUser);
   const [availability, setAvailability] = useState([]);
@@ -85,7 +87,27 @@ function FacultyDashboard() {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+  const interval = setInterval(() => {
+    setAvailability((prevSlots) =>
+      prevSlots.map((slot) => {
+        const now = new Date();
 
+        // Create full datetime for slot end
+        const slotEnd = new Date(`${slot.date}T${slot.end_time}`);
+
+        // If current time passed AND still available → update
+        if (now > slotEnd && slot.status === "available") {
+          return { ...slot, status: "not_available" };
+        }
+
+        return slot;
+      })
+    );
+  }, 60000); // runs every 1 minute
+
+  return () => clearInterval(interval);
+}, []);
   useEffect(() => {
     fetchProfile();
     fetchAvailability();
@@ -115,46 +137,45 @@ function FacultyDashboard() {
 
   const saveSlot = async (event) => {
     event.preventDefault();
-
     try {
       await api.addAvailabilitySlot(slotForm);
-      alert("Time slot saved successfully");
+      showToast("Time slot saved successfully", "success");
       fetchAvailability();
     } catch (error) {
-      alert(error.response?.data?.message || "Could not save slot");
+      showToast(error.response?.data?.message || "Could not save slot", "error");
     }
   };
 
   const updateAvailabilityStatus = async (id, status) => {
     try {
       await api.updateAvailabilitySlot(id, status);
+      showToast("Slot updated", "success");
       fetchAvailability();
     } catch (error) {
-      alert(error.response?.data?.message || "Error updating slot");
+      showToast(error.response?.data?.message || "Error updating slot", "error");
     }
   };
 
   const deleteSlot = async (id) => {
     const shouldDelete = window.confirm("Do you want to delete this time slot?");
     if (!shouldDelete) return;
-
     try {
       await api.deleteAvailabilitySlot(id);
-      alert("Time slot deleted successfully");
+      showToast("Time slot deleted successfully", "success");
       fetchAvailability();
     } catch (error) {
-      alert(error.response?.data?.message || "Error deleting time slot");
+      showToast(error.response?.data?.message || "Error deleting time slot", "error");
     }
   };
 
   const updateRequestStatus = async (id, status) => {
     try {
       await api.updateAppointmentStatus(id, status);
-      alert(`Request ${status}`);
+      showToast(`Request ${status}`, "success");
       fetchRequests();
       fetchNotifications();
     } catch (error) {
-      alert(error.response?.data?.message || "Error updating request");
+      showToast(error.response?.data?.message || "Error updating request", "error");
     }
   };
 
@@ -183,9 +204,10 @@ function FacultyDashboard() {
   };
 
   const today = getLocalDateValue();
-  const todaySchedule = availability.filter(
-    (slot) => String(slot.date).slice(0, 10) === today
-  );
+ const todaySchedule = availability.filter((slot) => {
+  const slotDate = new Date(slot.date).toISOString().slice(0, 10);
+  return slotDate === today;
+});
   const pendingRequests = requests.filter((request) => request.status === "pending");
 
   const weeklySchedule = useMemo(() => {
@@ -196,6 +218,20 @@ function FacultyDashboard() {
       return acc;
     }, {});
   }, [availability]);
+
+  const getSlotStatus = (slot) => {
+    const now = new Date();
+    const slotStart = new Date(`${slot.date}T${slot.start_time}`);
+    const slotEnd = new Date(`${slot.date}T${slot.end_time}`);
+
+    if (now < slotStart) {
+      return slot.status; // Future slot - show stored status
+    } else if (now >= slotStart && now <= slotEnd) {
+      return "in_class"; // Currently active
+    } else {
+      return "not_available"; // Past slot
+    }
+  };
 
   const subjectText = Array.isArray(profile?.subjects)
     ? profile.subjects.join(", ")
@@ -325,32 +361,47 @@ function FacultyDashboard() {
 
       <section style={styles.panel}>
         <h3>📅 Today's Schedule</h3>
-        <div style={styles.cardGrid}>
+        <div style={styles.slotBlocks}>
           {todaySchedule.length === 0 && <p>No slots scheduled for today.</p>}
-          {todaySchedule.map((slot) => (
-            <div key={slot.id} style={styles.slotCard}>
-              <p style={{ marginTop: 0 }}>
-                <strong>{String(slot.start_time).slice(0, 5)} - {String(slot.end_time).slice(0, 5)}</strong>
-              </p>
-              <select
-                style={styles.input}
-                value={slot.status}
-                onChange={(e) => updateAvailabilityStatus(slot.id, e.target.value)}
-              >
-                {statusOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                style={{ ...styles.smallActionBtn, background: "#c62828", color: "#fff", marginTop: "10px" }}
-                onClick={() => deleteSlot(slot.id)}
-              >
-                Delete slot
-              </button>
-            </div>
-          ))}
+          {todaySchedule.map((slot) => {
+            const currentStatus = getSlotStatus(slot);
+            return (
+              <div key={slot.id} style={styles.slotBlock}>
+                <div style={styles.slotTime}>
+                  <strong>{String(slot.start_time).slice(0, 5)} - {String(slot.end_time).slice(0, 5)}</strong>
+                </div>
+                <div style={styles.slotStatus}>
+                  <select
+                    style={styles.input}
+                    value={slot.status}
+                    onChange={(e) => updateAvailabilityStatus(slot.id, e.target.value)}
+                  >
+                    {statusOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ marginTop: "4px" }}>
+                    <span style={{
+                      ...styles.statusBadge,
+                      background: statusColors[currentStatus] || "#666"
+                    }}>
+                      Current: {formatStatus(currentStatus)}
+                    </span>
+                  </div>
+                </div>
+                <div style={styles.slotActions}>
+                  <button
+                    style={{ ...styles.smallActionBtn, background: "#c62828", color: "#fff" }}
+                    onClick={() => deleteSlot(slot.id)}
+                  >
+                    Delete slot
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -459,12 +510,13 @@ const styles = {
     borderBottom: "1px solid rgba(255,255,255,0.15)",
     padding: "10px 0",
   },
-  badge: {
+  statusBadge: {
     display: "inline-block",
     padding: "4px 10px",
     borderRadius: "999px",
     fontSize: "12px",
     color: "#fff",
+    fontWeight: "bold",
   },
   smallActionBtn: {
     marginRight: "8px",
@@ -478,10 +530,31 @@ const styles = {
     gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
     gap: "12px",
   },
-  slotCard: {
+  slotBlocks: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "12px",
+  },
+  slotBlock: {
     background: "rgba(255,255,255,0.1)",
-    padding: "14px",
+    padding: "16px",
     borderRadius: "12px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "16px",
+    flexWrap: "wrap",
+  },
+  slotTime: {
+    flex: "1",
+    minWidth: "120px",
+  },
+  slotStatus: {
+    flex: "1",
+    minWidth: "150px",
+  },
+  slotActions: {
+    flex: "0 0 auto",
   },
   weekBlock: {
     padding: "10px 0",

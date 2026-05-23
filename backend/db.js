@@ -88,6 +88,38 @@ const initDatabase = async () => {
       ) ENGINE=InnoDB
     `);
 
+    // Add indexes for performance (ignore if already exists)
+    try {
+      await connection.query(`CREATE INDEX idx_users_email ON users(email)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_users_role ON users(role)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_appointments_student_id ON appointments(student_id)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_appointments_faculty_id ON appointments(faculty_id)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_appointments_status ON appointments(status)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_availability_faculty_id ON availability(faculty_id)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_availability_date ON availability(date)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_notifications_user_id ON notifications(user_id)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_faculty_subjects_faculty_id ON faculty_subjects(faculty_id)`);
+    } catch (e) {}
+    try {
+      await connection.query(`CREATE INDEX idx_faculty_subjects_subject_id ON faculty_subjects(subject_id)`);
+    } catch (e) {}
+
     console.log("MySQL Connected ✅");
     isInitialized = true;
   } catch (error) {
@@ -100,3 +132,52 @@ const initDatabase = async () => {
 
 module.exports = db;
 module.exports.initDatabase = initDatabase;
+
+// Automatic slot status updater
+const startSlotStatusUpdater = (io) => {
+  console.log("Starting automatic slot status updater...");
+
+  // Update every minute
+  const interval = setInterval(async () => {
+    try {
+      const now = new Date();
+      const currentDate = now.toISOString().slice(0, 10);
+      const currentTime = now.toISOString().slice(11, 19);
+
+      // Find slots that have ended and are still marked as available
+      const [expiredSlots] = await db.query(`
+        SELECT id, faculty_id, date, start_time, end_time, status
+        FROM availability
+        WHERE status = 'available'
+        AND (
+          (date < ?)
+          OR (date = ? AND end_time <= ?)
+        )
+      `, [currentDate, currentDate, currentTime]);
+
+      if (expiredSlots.length > 0) {
+        console.log(`Updating ${expiredSlots.length} expired slots...`);
+
+        // Update expired slots to not_available
+        const slotIds = expiredSlots.map(slot => slot.id);
+        await db.query(
+          `UPDATE availability SET status = 'not_available' WHERE id IN (${slotIds.map(() => '?').join(',')})`,
+          slotIds
+        );
+
+        // Notify affected faculty via socket
+        const facultyIds = [...new Set(expiredSlots.map(slot => slot.faculty_id))];
+        facultyIds.forEach(facultyId => {
+          io?.emit("availabilityUpdated", { facultyId });
+          console.log(`Notified faculty ${facultyId} about slot updates`);
+        });
+      }
+    } catch (error) {
+      console.error("Error in slot status updater:", error);
+    }
+  }, 60000); // Check every minute
+
+  return interval;
+};
+
+module.exports.startSlotStatusUpdater = startSlotStatusUpdater;

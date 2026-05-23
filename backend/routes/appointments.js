@@ -71,7 +71,22 @@ router.post("/create", authenticateToken, async (req, res) => {
 
 router.get("/", authenticateToken, async (req, res) => {
   try {
-    const [rows] = await db.query("SELECT * FROM appointments ORDER BY created_at DESC");
+    let query = "SELECT * FROM appointments WHERE ";
+    let params = [];
+
+    if (req.user.role === "faculty") {
+      query += "faculty_id = ?";
+      params.push(req.user.id);
+    } else if (req.user.role === "student") {
+      query += "student_id = ?";
+      params.push(req.user.id);
+    } else {
+      return res.status(403).json({ message: "Unauthorized" });
+    }
+
+    query += " ORDER BY created_at DESC";
+
+    const [rows] = await db.query(query, params);
     res.json(rows);
   } catch (error) {
     console.log(error);

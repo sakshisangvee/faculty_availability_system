@@ -4,14 +4,14 @@ const http = require("http");
 const { Server } = require("socket.io");
 require("dotenv").config();
 
-const { initDatabase } = require("./db");
+const { initDatabase, startSlotStatusUpdater } = require("./db");
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: "http://localhost:3000",
-    methods: ["GET", "POST", "PUT"],
+    origin: ["http://localhost:3000", "http://localhost:3001"],
+    methods: ["GET", "POST", "PUT", "DELETE"],
   },
 });
 
@@ -41,6 +41,7 @@ app.get("/", (req, res) => {
       "appointments",
       "notifications",
       "real-time updates",
+      "automatic slot status updates",
     ],
   });
 });
@@ -59,8 +60,12 @@ const startServer = async () => {
   try {
     await initDatabase();
 
+    // Start automatic slot status updater
+    startSlotStatusUpdater(io);
+
     server.listen(PORT, () => {
       console.log("Server running on port " + PORT);
+      console.log("Automatic slot status updates enabled ✅");
     });
   } catch (error) {
     console.error("Failed to start server", error);

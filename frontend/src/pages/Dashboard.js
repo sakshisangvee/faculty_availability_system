@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useToast } from "../components/common/Toast";
 import { io } from "socket.io-client";
 import api from "../services/api";
 import { API_URL } from "../config";
@@ -11,6 +12,7 @@ import {
 } from "../utils/format";
 
 function Dashboard() {
+  const { showToast } = useToast();
   const user = JSON.parse(localStorage.getItem("user") || "null");
   const [faculty, setFaculty] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -130,27 +132,25 @@ function Dashboard() {
           : null,
       });
 
-      alert("Appointment requested successfully");
+      showToast("Appointment requested successfully", "success");
       setNotes((prev) => ({ ...prev, [slot.faculty_id]: "" }));
       fetchRequests();
       fetchNotifications();
     } catch (error) {
-      alert(error.response?.data?.message || "Error booking appointment");
+      showToast(error.response?.data?.message || "Error booking appointment", "error");
     }
   };
 
   const deleteRequest = async (id) => {
     const shouldDelete = window.confirm("Do you want to delete this request?");
-
     if (!shouldDelete) return;
-
     try {
       await api.deleteAppointment(id);
-      alert("Request deleted successfully");
+      showToast("Request deleted successfully", "success");
       fetchRequests();
       fetchNotifications();
     } catch (error) {
-      alert(error.response?.data?.message || "Error deleting request");
+      showToast(error.response?.data?.message || "Error deleting request", "error");
     }
   };
 
@@ -161,6 +161,25 @@ function Dashboard() {
     } catch (error) {
       console.error(error);
     }
+  };
+
+  const getSlotStatus = (slot) => {
+    const now = new Date();
+    const slotStart = new Date(`${slot.date}T${slot.start_time}`);
+    const slotEnd = new Date(`${slot.date}T${slot.end_time}`);
+
+    if (now < slotStart) {
+      return slot.status; // Future slot - show stored status
+    } else if (now >= slotStart && now <= slotEnd) {
+      return "in_class"; // Currently active
+    } else {
+      return "not_available"; // Past slot
+    }
+  };
+
+  const canBookSlot = (slot) => {
+    const currentStatus = getSlotStatus(slot);
+    return currentStatus === "available";
   };
 
   const pendingCount = requests.filter((item) => item.status === "pending").length;
@@ -250,7 +269,8 @@ function Dashboard() {
           <div style={styles.cardContainer}>
             {faculty.length === 0 && <p>No registered faculty match the selected filters.</p>}
             {faculty.map((slot) => {
-              const canRequest = Boolean(notes[slot.faculty_id]?.trim());
+              const currentStatus = getSlotStatus(slot);
+              const canRequest = Boolean(notes[slot.faculty_id]?.trim()) && canBookSlot(slot);
               const hasScheduledSlot =
                 slot.status === "available" && slot.date && slot.start_time && slot.end_time;
 
@@ -262,12 +282,17 @@ function Dashboard() {
                   <p style={styles.text}>{formatSlot(slot)}</p>
                   <p>
                     Status:{" "}
-                    <span style={{ color: statusColors[slot.status], fontWeight: "bold" }}>
-                      {formatStatus(slot.status)}
+                    <span style={{ color: statusColors[currentStatus], fontWeight: "bold" }}>
+                      {formatStatus(currentStatus)}
                     </span>
+                    {currentStatus !== slot.status && (
+                      <small style={{ color: "#666", marginLeft: "8px" }}>
+                        (scheduled: {formatStatus(slot.status)})
+                      </small>
+                    )}
                   </p>
 
-                      <textarea
+                  <textarea
                     style={styles.textarea}
                     placeholder="Add a short reason for your request"
                     value={notes[slot.faculty_id] || ""}
@@ -285,9 +310,11 @@ function Dashboard() {
                       cursor: canRequest ? "pointer" : "not-allowed",
                     }}
                   >
-                    {slot.status === "available"
+                    {currentStatus === "available"
                       ? "Send Request"
-                      : "Send Message (faculty unavailable)"}
+                      : currentStatus === "in_class"
+                      ? "Faculty in class - Send Message"
+                      : "Faculty unavailable - Send Message"}
                   </button>
                 </div>
               );

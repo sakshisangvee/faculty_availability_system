@@ -44,26 +44,31 @@ const getUserWithSubjects = async (userId) => {
 const syncFacultySubjects = async (facultyId, subjects) => {
   await db.query("DELETE FROM faculty_subjects WHERE faculty_id = ?", [facultyId]);
 
+  if (subjects.length === 0) return;
+
+  // Get or create subject IDs in batch
+  const subjectIds = [];
   for (const subjectName of subjects) {
     const [existing] = await db.query(
       "SELECT id FROM subjects WHERE LOWER(name) = LOWER(?) LIMIT 1",
       [subjectName]
     );
 
-    let subjectId = existing[0]?.id;
-
-    if (!subjectId) {
+    if (existing[0]) {
+      subjectIds.push(existing[0].id);
+    } else {
       const [result] = await db.query("INSERT INTO subjects (name) VALUES (?)", [
         subjectName,
       ]);
-      subjectId = result.insertId;
+      subjectIds.push(result.insertId);
     }
-
-    await db.query(
-      "INSERT IGNORE INTO faculty_subjects (faculty_id, subject_id) VALUES (?, ?)",
-      [facultyId, subjectId]
-    );
   }
+
+  // Batch insert faculty_subjects
+  const values = subjectIds.map(id => `(${facultyId}, ${id})`).join(', ');
+  await db.query(
+    `INSERT IGNORE INTO faculty_subjects (faculty_id, subject_id) VALUES ${values}`
+  );
 };
 
 router.post("/register", async (req, res) => {
