@@ -25,6 +25,7 @@ router.post("/add", authenticateToken, async (req, res) => {
     );
 
     req.io?.emit("availabilityUpdated", { facultyId });
+    req.io?.to(`user:${facultyId}`).emit("myAvailabilityUpdated", { facultyId });
     res.json({ message: "Availability slot saved successfully" });
   } catch (error) {
     console.log(error);
@@ -172,10 +173,38 @@ router.put("/:id", authenticateToken, async (req, res) => {
     );
 
     req.io?.emit("availabilityUpdated", { facultyId: req.user.id });
+    req.io?.to(`user:${req.user.id}`).emit("myAvailabilityUpdated", { facultyId: req.user.id });
     res.json({ message: "Availability updated successfully" });
   } catch (error) {
     console.log(error);
     res.status(500).json({ message: "Error updating availability" });
+  }
+});
+
+router.delete("/:id", authenticateToken, async (req, res) => {
+  const { id } = req.params;
+
+  if (req.user.role !== "faculty") {
+    return res.status(403).json({ message: "Only faculty can delete availability slots" });
+  }
+
+  try {
+    const [slots] = await db.query(
+      "SELECT id FROM availability WHERE id = ? AND faculty_id = ? LIMIT 1",
+      [id, req.user.id]
+    );
+
+    if (!slots.length) {
+      return res.status(404).json({ message: "Availability slot not found" });
+    }
+
+    await db.query("DELETE FROM availability WHERE id = ?", [id]);
+    req.io?.emit("availabilityUpdated", { facultyId: req.user.id });
+    req.io?.to(`user:${req.user.id}`).emit("myAvailabilityUpdated", { facultyId: req.user.id });
+    res.json({ message: "Availability slot deleted successfully" });
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({ message: "Error deleting availability slot" });
   }
 });
 

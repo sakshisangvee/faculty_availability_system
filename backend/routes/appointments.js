@@ -60,6 +60,10 @@ router.post("/create", authenticateToken, async (req, res) => {
       facultyId: Number(faculty_id),
       studentId: Number(req.user.id),
     });
+    req.io?.to(`user:${faculty_id}`).emit("myAppointmentUpdated", {
+      facultyId: Number(faculty_id),
+      studentId: Number(req.user.id),
+    });
     req.io?.emit("notificationCreated", { userId: Number(faculty_id) });
 
     res.json({ message: "Appointment requested successfully" });
@@ -179,6 +183,10 @@ router.put("/:id", authenticateToken, async (req, res) => {
       facultyId: Number(req.user.id),
       studentId: Number(appointment.student_id),
     });
+    req.io?.to(`user:${appointment.student_id}`).emit("myAppointmentUpdated", {
+      facultyId: Number(req.user.id),
+      studentId: Number(appointment.student_id),
+    });
     req.io?.emit("notificationCreated", {
       userId: Number(appointment.student_id),
     });
@@ -226,6 +234,14 @@ router.delete("/:id", authenticateToken, async (req, res) => {
     await createNotification(notificationUserId, notificationMessage);
 
     req.io?.emit("appointmentsUpdated", {
+      facultyId: Number(appointment.faculty_id),
+      studentId: Number(appointment.student_id),
+    });
+    req.io?.to(`user:${appointment.student_id}`).emit("myAppointmentUpdated", {
+      facultyId: Number(appointment.faculty_id),
+      studentId: Number(appointment.student_id),
+    });
+    req.io?.to(`user:${appointment.faculty_id}`).emit("myAppointmentUpdated", {
       facultyId: Number(appointment.faculty_id),
       studentId: Number(appointment.student_id),
     });

@@ -16,17 +16,31 @@ export const formatStatus = (value = "") =>
 export const formatDisplayDate = (value) => {
   if (!value) return "Date not set";
 
-  const parsedValue =
-    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? new Date(`${value}T00:00:00`)
-      : new Date(value);
+  let date;
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === "string") {
+    if (value.includes("T") || value.includes("Z")) {
+      date = new Date(value);
+    } else {
+      const parts = value.split("-");
+      if (parts.length === 3) {
+        date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+      } else {
+        date = new Date(value);
+      }
+    }
+  } else {
+    date = new Date(value);
+  }
 
-  if (Number.isNaN(parsedValue.getTime())) return String(value);
+  if (Number.isNaN(date.getTime())) return String(value);
 
-  return parsedValue.toLocaleDateString("en-GB", {
+  return date.toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "long",
     year: "numeric",
+    timeZone: "UTC",
   });
 };
 

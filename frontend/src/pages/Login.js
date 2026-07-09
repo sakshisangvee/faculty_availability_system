@@ -5,8 +5,16 @@ import { API_URL } from "../config";
 function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  const handleLogin = async () => {
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    if (!email.trim() || !password.trim()) {
+      alert("Please enter both email and password.");
+      return;
+    }
+
+    setLoading(true);
     try {
       const res = await axios.post(`${API_URL}/api/auth/login`, {
         email,
@@ -17,13 +25,9 @@ function Login() {
         localStorage.setItem("token", res.data.token);
       }
 
-      // ✅ Save user
       localStorage.setItem("user", JSON.stringify(res.data.user));
-
-      // ✅ Popup
       alert(res.data.message);
 
-      // ✅ Redirect after popup
       setTimeout(() => {
         if (res.data.user.role === "faculty") {
           window.location.href = "/faculty";
@@ -35,80 +39,121 @@ function Login() {
     } catch (err) {
       localStorage.removeItem("token");
       alert(err.response?.data?.message || "Login failed");
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
     <div style={styles.container}>
-      <div style={styles.card}>
+      <div className="glass-container animate-fade-in" style={styles.card}>
         <h2 style={styles.title}>Welcome Back 👋</h2>
+        <p style={styles.subtitle}>Log in to Faculty Availability System</p>
 
-        <input
-          type="email"
-          placeholder="Email"
-          style={styles.input}
-          onChange={(e) => setEmail(e.target.value)}
-        />
+        <form onSubmit={handleLogin} style={styles.form}>
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>Email Address</label>
+            <input
+              type="email"
+              placeholder="e.g. student@test.com"
+              className="input-premium"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+          </div>
 
-        <input
-          type="password"
-          placeholder="Password"
-          style={styles.input}
-          onChange={(e) => setPassword(e.target.value)}
-        />
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>Password</label>
+            <input
+              type="password"
+              placeholder="••••••••"
+              className="input-premium"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </div>
 
-        <button style={styles.button} onClick={handleLogin}>
-          Login
-        </button>
+          <button
+            type="submit"
+            className="btn-premium"
+            style={styles.button}
+            disabled={loading}
+          >
+            {loading ? "Logging in..." : "Login"}
+          </button>
+        </form>
 
-        <p style={{ marginTop: "10px" }}>
-          New user? <a href="/register">Register</a>
+        <p style={styles.footerText}>
+          New user? <a href="/register" style={styles.link}>Create an account</a>
         </p>
       </div>
     </div>
   );
 }
 
-// 🎨 Styles
 const styles = {
   container: {
     height: "100vh",
     display: "flex",
     justifyContent: "center",
     alignItems: "center",
-    background: "linear-gradient(to right, #667eea, #764ba2)"
+    background: "linear-gradient(135deg, #ede9fe, #ddd6fe, #c084fc)",
+    padding: "20px",
+    boxSizing: "border-box",
   },
   card: {
-    background: "rgba(255,255,255,0.1)",
-    padding: "30px",
-    borderRadius: "15px",
-    backdropFilter: "blur(10px)",
-    boxShadow: "0 8px 32px rgba(0,0,0,0.2)",
-    width: "300px",
+    width: "100%",
+    maxWidth: "400px",
     textAlign: "center",
-    color: "#fff"
+    padding: "40px 30px",
   },
   title: {
-    marginBottom: "20px"
+    margin: "0 0 8px 0",
+    color: "#1e1b4b",
+    fontSize: "28px",
+    fontWeight: "700",
   },
-  input: {
-    width: "100%",
-    padding: "10px",
-    margin: "10px 0",
-    borderRadius: "8px",
-    border: "none",
-    outline: "none"
+  subtitle: {
+    margin: "0 0 30px 0",
+    color: "#4b5563",
+    fontSize: "15px",
+  },
+  form: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "20px",
+    textAlign: "left",
+  },
+  inputGroup: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+  },
+  label: {
+    fontSize: "13px",
+    fontWeight: "600",
+    color: "#4c1d95",
+    marginLeft: "4px",
   },
   button: {
-    width: "100%",
-    padding: "10px",
-    borderRadius: "8px",
-    border: "none",
-    background: "#4b0562",
-    color: "#fff",
-    fontWeight: "bold",
-    cursor: "pointer"
-  }
+    marginTop: "10px",
+    padding: "14px",
+    fontSize: "16px",
+  },
+  footerText: {
+    marginTop: "24px",
+    marginBottom: "0",
+    fontSize: "14px",
+    color: "#4b5563",
+  },
+  link: {
+    color: "#6d28d9",
+    fontWeight: "600",
+    textDecoration: "none",
+    transition: "color 0.2s ease",
+  },
 };
 
 export default Login;

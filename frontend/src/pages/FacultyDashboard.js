@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useToast } from "../components/common/Toast";
 import { io } from "socket.io-client";
 import api from "../services/api";
 import { API_URL } from "../config";
-import { formatStatus, formatDisplayDate, formatDisplayDateTime, statusColors } from "../utils/format";
+import { formatStatus, formatDisplayDateTime } from "../utils/format";
 
 const statusOptions = [
   { value: "available", label: "Available" },
@@ -11,7 +11,6 @@ const statusOptions = [
   { value: "in_class", label: "In Class" },
   { value: "not_available", label: "Not Available" },
 ];
-
 
 const getLocalDateValue = () => {
   const now = new Date();
@@ -40,6 +39,56 @@ function FacultyDashboard() {
     window.location.href = "/";
   };
 
+  const normalizeDateKey = useCallback((value) => {
+    if (!value) return "";
+
+    let date;
+    if (typeof value === "string") {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return value;
+      } else if (/^\d{2}-\d{2}-\d{4}$/.test(value)) {
+        const [day, month, year] = value.split("-");
+        return `${year}-${month}-${day}`;
+      } else {
+        date = new Date(value);
+      }
+    } else if (value instanceof Date) {
+      date = value;
+    } else {
+      return "";
+    }
+
+    if (Number.isNaN(date.getTime())) return "";
+    const year = date.getUTCFullYear();
+    const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(date.getUTCDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }, []);
+
+  const buildDateTime = useCallback((slot, timeValue) => {
+    const dateKey = normalizeDateKey(slot.date);
+    if (!dateKey || !timeValue) return null;
+    return new Date(`${dateKey}T${String(timeValue).slice(0, 8)}`);
+  }, [normalizeDateKey]);
+
+  const getSlotStatus = useCallback((slot) => {
+    const now = new Date();
+    const slotStart = buildDateTime(slot, slot.start_time);
+    const slotEnd = buildDateTime(slot, slot.end_time);
+
+    if (!slotStart || !slotEnd || Number.isNaN(slotStart.getTime()) || Number.isNaN(slotEnd.getTime())) {
+      return slot.status || "not_available";
+    }
+
+    if (now < slotStart) {
+      return slot.status; // Future slot
+    } else if (now >= slotStart && now <= slotEnd) {
+      return "in_class"; // Currently active
+    } else {
+      return "not_available"; // Past slot
+    }
+  }, [buildDateTime]);
+
   const fetchProfile = useCallback(async () => {
     try {
       const res = await api.fetchProfile();
@@ -52,7 +101,6 @@ function FacultyDashboard() {
 
   const fetchAvailability = useCallback(async () => {
     if (!storedUser?.id) return;
-
     try {
       const data = await api.getFacultyAvailability(storedUser.id);
       setAvailability(data);
@@ -63,7 +111,6 @@ function FacultyDashboard() {
 
   const fetchRequests = useCallback(async () => {
     if (!storedUser?.id) return;
-
     try {
       const data = await api.getFacultyAppointments(storedUser.id);
       setRequests(data);
@@ -74,7 +121,6 @@ function FacultyDashboard() {
 
   const fetchNotifications = useCallback(async () => {
     if (!storedUser?.id) return;
-
     try {
       const data = await api.getNotifications(storedUser.id);
       setNotifications(data);
@@ -87,27 +133,23 @@ function FacultyDashboard() {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
   useEffect(() => {
-  const interval = setInterval(() => {
-    setAvailability((prevSlots) =>
-      prevSlots.map((slot) => {
-        const now = new Date();
+    const interval = setInterval(() => {
+      setAvailability((prevSlots) =>
+        prevSlots.map((slot) => {
+          const slotEnd = buildDateTime(slot, slot.end_time);
+          if (slotEnd && new Date() > slotEnd && slot.status === "available") {
+            return { ...slot, status: "not_available" };
+          }
+          return slot;
+        })
+      );
+    }, 60000);
 
-        // Create full datetime for slot end
-        const slotEnd = new Date(`${slot.date}T${slot.end_time}`);
+    return () => clearInterval(interval);
+  }, [buildDateTime]);
 
-        // If current time passed AND still available → update
-        if (now > slotEnd && slot.status === "available") {
-          return { ...slot, status: "not_available" };
-        }
-
-        return slot;
-      })
-    );
-  }, 60000); // runs every 1 minute
-
-  return () => clearInterval(interval);
-}, []);
   useEffect(() => {
     fetchProfile();
     fetchAvailability();
@@ -115,28 +157,51 @@ function FacultyDashboard() {
     fetchNotifications();
 
     const socket = io(API_URL);
+    socket.emit("joinUser", storedUser?.id);
+
     socket.on("availabilityUpdated", (payload) => {
       if (!payload?.facultyId || Number(payload.facultyId) === Number(storedUser?.id)) {
+        api.clearCache();
         fetchAvailability();
       }
     });
+    socket.on("myAvailabilityUpdated", () => {
+      api.clearCache();
+      fetchAvailability();
+    });
     socket.on("appointmentsUpdated", (payload) => {
       if (!payload?.facultyId || Number(payload.facultyId) === Number(storedUser?.id)) {
+        api.clearCache();
+        fetchRequests();
+        fetchNotifications();
+      }
+    });
+    socket.on("myAppointmentUpdated", (payload) => {
+      if (Number(payload?.facultyId) === Number(storedUser?.id)) {
+        api.clearCache();
         fetchRequests();
         fetchNotifications();
       }
     });
     socket.on("notificationCreated", (payload) => {
       if (Number(payload?.userId) === Number(storedUser?.id)) {
+        api.clearCache();
         fetchNotifications();
       }
     });
 
-    return () => socket.disconnect();
+    return () => {
+      socket.disconnect();
+      api.clearCache();
+    };
   }, [fetchAvailability, fetchNotifications, fetchProfile, fetchRequests, storedUser?.id]);
 
   const saveSlot = async (event) => {
     event.preventDefault();
+    if (slotForm.start_time >= slotForm.end_time) {
+      showToast("End time must be after start time.", "error");
+      return;
+    }
     try {
       await api.addAvailabilitySlot(slotForm);
       showToast("Time slot saved successfully", "success");
@@ -149,7 +214,7 @@ function FacultyDashboard() {
   const updateAvailabilityStatus = async (id, status) => {
     try {
       await api.updateAvailabilitySlot(id, status);
-      showToast("Slot updated", "success");
+      showToast("Slot status updated", "success");
       fetchAvailability();
     } catch (error) {
       showToast(error.response?.data?.message || "Error updating slot", "error");
@@ -181,16 +246,14 @@ function FacultyDashboard() {
 
   const deleteRequest = async (id) => {
     const shouldDelete = window.confirm("Do you want to delete this request?");
-
     if (!shouldDelete) return;
-
     try {
       await api.deleteAppointment(id);
-      alert("Request deleted successfully");
+      showToast("Request deleted successfully", "success");
       fetchRequests();
       fetchNotifications();
     } catch (error) {
-      alert(error.response?.data?.message || "Error deleting request");
+      showToast(error.response?.data?.message || "Error deleting request", "error");
     }
   };
 
@@ -204,34 +267,10 @@ function FacultyDashboard() {
   };
 
   const today = getLocalDateValue();
- const todaySchedule = availability.filter((slot) => {
-  const slotDate = new Date(slot.date).toISOString().slice(0, 10);
-  return slotDate === today;
-});
+  const todaySchedule = availability.filter(
+    (slot) => normalizeDateKey(slot.date) === today
+  );
   const pendingRequests = requests.filter((request) => request.status === "pending");
-
-  const weeklySchedule = useMemo(() => {
-    return availability.reduce((acc, slot) => {
-      const key = String(slot.date).slice(0, 10);
-      acc[key] = acc[key] || [];
-      acc[key].push(slot);
-      return acc;
-    }, {});
-  }, [availability]);
-
-  const getSlotStatus = (slot) => {
-    const now = new Date();
-    const slotStart = new Date(`${slot.date}T${slot.start_time}`);
-    const slotEnd = new Date(`${slot.date}T${slot.end_time}`);
-
-    if (now < slotStart) {
-      return slot.status; // Future slot - show stored status
-    } else if (now >= slotStart && now <= slotEnd) {
-      return "in_class"; // Currently active
-    } else {
-      return "not_available"; // Past slot
-    }
-  };
 
   const subjectText = Array.isArray(profile?.subjects)
     ? profile.subjects.join(", ")
@@ -239,190 +278,251 @@ function FacultyDashboard() {
 
   return (
     <div style={styles.container}>
-      <div style={styles.headerRow}>
+      <header style={styles.headerRow}>
         <div>
           <h2 style={styles.title}>👩‍🏫 Faculty Dashboard</h2>
-          <p style={styles.subtitle}>Welcome, {profile?.name}</p>
-          <p style={styles.subtitle}>Current Time: {currentTime.toLocaleString()}</p>
+          <p style={styles.subtitle}>Welcome back, {profile?.name}</p>
+          <span style={styles.clock}>🕒 {currentTime.toLocaleTimeString()}</span>
         </div>
-        <button style={styles.logoutBtn} onClick={logout}>
+        <button className="btn-premium" style={styles.logoutBtn} onClick={logout}>
           Logout
         </button>
+      </header>
+
+      {/* Profile Card */}
+      <div className="glass-container animate-fade-in" style={styles.profileCard}>
+        <h3 style={{ marginTop: 0, color: "#1e1b4b", fontSize: "18px" }}>Faculty Profile</h3>
+        <div style={styles.profileGrid}>
+          <p style={styles.profileText}><strong>Name:</strong> {profile?.name}</p>
+          <p style={styles.profileText}><strong>Department:</strong> {profile?.department || "Not added"}</p>
+          <p style={styles.profileText}><strong>Subjects:</strong> <span style={{ color: "#6d28d9" }}>{subjectText}</span></p>
+        </div>
       </div>
 
-      <div style={styles.profileCard}>
-        <h3 style={{ marginTop: 0 }}>Faculty Profile</h3>
-        <p><strong>Name:</strong> {profile?.name}</p>
-        <p><strong>Department:</strong> {profile?.department || "Not added"}</p>
-        <p><strong>Subjects:</strong> {subjectText}</p>
-      </div>
-
+      {/* Summary Cards */}
       <div style={styles.summaryRow}>
-        <div style={styles.summaryCard}><strong>{todaySchedule.length}</strong><span>Today's Schedule</span></div>
-        <div style={styles.summaryCard}><strong>{pendingRequests.length}</strong><span>Pending Requests</span></div>
-        <div style={styles.summaryCard}><strong>{availability.length}</strong><span>Total Time Slots</span></div>
+        <div className="glass-card-simple" style={styles.summaryCard}>
+          <span style={styles.summaryNumber}>{todaySchedule.length}</span>
+          <span style={styles.summaryLabel}>Today's Schedule</span>
+        </div>
+        <div className="glass-card-simple" style={styles.summaryCard}>
+          <span style={styles.summaryNumber}>{pendingRequests.length}</span>
+          <span style={styles.summaryLabel}>Pending Requests</span>
+        </div>
+        <div className="glass-card-simple" style={styles.summaryCard}>
+          <span style={styles.summaryNumber}>{availability.length}</span>
+          <span style={styles.summaryLabel}>Total Time Slots</span>
+        </div>
       </div>
 
-      <div style={styles.layoutGrid}>
-        <section style={styles.panel}>
-          <h3>⏰ Time Slot Management</h3>
+      {/* Layout Grid */}
+      <div className="dashboard-grid" style={{ marginBottom: "35px" }}>
+        {/* Time Slot Management */}
+        <section className="glass-container animate-fade-in" style={styles.panel}>
+          <h3 style={styles.panelTitle}>⏰ Time Slot Management</h3>
           <form onSubmit={saveSlot} style={styles.formGrid}>
-            <input
-              type="date"
-              style={styles.input}
-              value={slotForm.date}
-              onChange={(e) => setSlotForm((prev) => ({ ...prev, date: e.target.value }))}
-              required
-            />
-            <input
-              type="time"
-              style={styles.input}
-              value={slotForm.start_time}
-              onChange={(e) =>
-                setSlotForm((prev) => ({ ...prev, start_time: e.target.value }))
-              }
-              required
-            />
-            <input
-              type="time"
-              style={styles.input}
-              value={slotForm.end_time}
-              onChange={(e) =>
-                setSlotForm((prev) => ({ ...prev, end_time: e.target.value }))
-              }
-              required
-            />
-            <select
-              style={styles.input}
-              value={slotForm.status}
-              onChange={(e) => setSlotForm((prev) => ({ ...prev, status: e.target.value }))}
-            >
-              {statusOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <button type="submit" style={styles.primaryBtn}>
-              Save Slot
+            <div style={styles.formGroup}>
+              <label style={styles.formLabel}>Date</label>
+              <input
+                type="date"
+                className="input-premium"
+                value={slotForm.date}
+                onChange={(e) => setSlotForm((prev) => ({ ...prev, date: e.target.value }))}
+                required
+              />
+            </div>
+            <div style={styles.formGroup}>
+              <label style={styles.formLabel}>Start Time</label>
+              <input
+                type="time"
+                className="input-premium"
+                value={slotForm.start_time}
+                onChange={(e) =>
+                  setSlotForm((prev) => ({ ...prev, start_time: e.target.value }))
+                }
+                required
+              />
+            </div>
+            <div style={styles.formGroup}>
+              <label style={styles.formLabel}>End Time</label>
+              <input
+                type="time"
+                className="input-premium"
+                value={slotForm.end_time}
+                onChange={(e) =>
+                  setSlotForm((prev) => ({ ...prev, end_time: e.target.value }))
+                }
+                required
+              />
+            </div>
+            <div style={styles.formGroup}>
+              <label style={styles.formLabel}>Initial Status</label>
+              <select
+                className="input-premium"
+                value={slotForm.status}
+                onChange={(e) => setSlotForm((prev) => ({ ...prev, status: e.target.value }))}
+              >
+                {statusOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button type="submit" className="btn-premium" style={{ gridColumn: "1/-1", marginTop: "10px" }}>
+              Save New Slot
             </button>
           </form>
         </section>
 
-        <section style={styles.panel}>
-          <h3>📩 Pending Requests</h3>
-          {requests.length === 0 ? (
-            <p>No student requests yet.</p>
-          ) : (
-            requests.map((request) => (
-              <div key={request.id} style={styles.requestItem}>
-                <strong>{request.student_name}</strong>
-                <p>{request.student_department || "Student"}</p>
-                <p>{request.message}</p>
-                <p>{formatDisplayDateTime(request.scheduled_time)}</p>
-                <span
-                  style={{
-                    ...styles.badge,
-                    background: statusColors[request.status] || "#666",
-                  }}
-                >
-                  {formatStatus(request.status)}
-                </span>
+        {/* Student Requests */}
+        <section className="glass-container animate-fade-in" style={styles.panel}>
+          <h3 style={styles.panelTitle}>📩 Student Requests</h3>
+          <div style={styles.scrollList}>
+            {requests.length === 0 ? (
+              <p style={{ color: "#6b7280", fontStyle: "italic" }}>No requests received.</p>
+            ) : (
+              requests.map((request) => (
+                <div key={request.id} style={styles.requestItem}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                    <div>
+                      <strong style={{ color: "#1e1b4b", fontSize: "15px" }}>{request.student_name}</strong>
+                      <span style={{ color: "#6b7280", fontSize: "12px", marginLeft: "8px" }}>
+                        ({request.student_department || "Student"})
+                      </span>
+                    </div>
+                    <span className={`status-pill status-${request.status}`} style={{ fontSize: "11px" }}>
+                      {formatStatus(request.status)}
+                    </span>
+                  </div>
+                  <p style={{ margin: "6px 0", color: "#4b5563", fontSize: "13px" }}>"{request.message}"</p>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <small style={{ color: "#9ca3af" }}>
+                      {request.scheduled_time
+                        ? `📅 Slot: ${formatDisplayDateTime(request.scheduled_time)}`
+                        : "💬 General message (Unavailable)"}
+                    </small>
+                  </div>
 
-                <div style={{ marginTop: "10px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  {request.status === "pending" && (
-                    <>
-                      <button
-                        style={{ ...styles.smallActionBtn, background: "#2e7d32", color: "#fff" }}
-                        onClick={() => updateRequestStatus(request.id, "accepted")}
-                      >
-                        Accept
-                      </button>
-                      <button
-                        style={{ ...styles.smallActionBtn, background: "#c62828", color: "#fff" }}
-                        onClick={() => updateRequestStatus(request.id, "rejected")}
-                      >
-                        Reject
-                      </button>
-                    </>
-                  )}
-                  <button
-                    style={{ ...styles.smallActionBtn, background: "#8e24aa", color: "#fff" }}
-                    onClick={() => deleteRequest(request.id)}
-                  >
-                    Delete
-                  </button>
+                  <div style={{ marginTop: "12px", display: "flex", gap: "8px" }}>
+                    {request.status === "pending" && (
+                      <>
+                        <button
+                          className="btn-premium"
+                          style={{ ...styles.smallActionBtn, background: "linear-gradient(135deg, #10b981, #059669)", color: "#fff" }}
+                          onClick={() => updateRequestStatus(request.id, "accepted")}
+                        >
+                          Accept
+                        </button>
+                        <button
+                          className="btn-premium"
+                          style={{ ...styles.smallActionBtn, background: "linear-gradient(135deg, #ef4444, #dc2626)", color: "#fff" }}
+                          onClick={() => updateRequestStatus(request.id, "rejected")}
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className="btn-premium-outline"
+                      style={{ ...styles.smallActionBtn, padding: "5px 10px", borderRadius: "8px" }}
+                      onClick={() => deleteRequest(request.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </div>
         </section>
       </div>
 
-      <section style={styles.panel}>
-        <h3>📅 Today's Schedule</h3>
-        <div style={styles.slotBlocks}>
-          {todaySchedule.length === 0 && <p>No slots scheduled for today.</p>}
-          {todaySchedule.map((slot) => {
-            const currentStatus = getSlotStatus(slot);
-            return (
-              <div key={slot.id} style={styles.slotBlock}>
-                <div style={styles.slotTime}>
-                  <strong>{String(slot.start_time).slice(0, 5)} - {String(slot.end_time).slice(0, 5)}</strong>
-                </div>
-                <div style={styles.slotStatus}>
-                  <select
-                    style={styles.input}
-                    value={slot.status}
-                    onChange={(e) => updateAvailabilityStatus(slot.id, e.target.value)}
-                  >
-                    {statusOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                  <div style={{ marginTop: "4px" }}>
-                    <span style={{
-                      ...styles.statusBadge,
-                      background: statusColors[currentStatus] || "#666"
-                    }}>
-                      Current: {formatStatus(currentStatus)}
-                    </span>
+      {/* Today's Schedule & Notifications list */}
+      <div className="dashboard-grid" style={{ marginBottom: "40px" }}>
+        {/* Today's Schedule Block */}
+        <section className="glass-container animate-fade-in" style={styles.panel}>
+          <h3 style={styles.panelTitle}>📅 Today's Schedule Details</h3>
+          <div style={styles.scrollList}>
+            {todaySchedule.length === 0 && (
+              <p style={{ color: "#6b7280", fontStyle: "italic" }}>No slots scheduled for today.</p>
+            )}
+            {todaySchedule.map((slot) => {
+              const currentStatus = getSlotStatus(slot);
+              return (
+                <div key={slot.id} style={styles.slotBlock}>
+                  <div style={styles.slotTime}>
+                    <strong style={{ fontSize: "16px", color: "#1e1b4b" }}>
+                      🕒 {String(slot.start_time).slice(0, 5)} - {String(slot.end_time).slice(0, 5)}
+                    </strong>
+                  </div>
+                  <div style={styles.slotStatus}>
+                    <select
+                      className="input-premium"
+                      style={{ padding: "6px 10px", fontSize: "13px" }}
+                      value={slot.status}
+                      onChange={(e) => updateAvailabilityStatus(slot.id, e.target.value)}
+                    >
+                      {statusOptions.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <div style={{ marginTop: "6px" }}>
+                      <span className={`status-pill status-${currentStatus}`} style={{ fontSize: "11px" }}>
+                        Current status: {formatStatus(currentStatus)}
+                      </span>
+                    </div>
+                  </div>
+                  <div style={styles.slotActions}>
+                    <button
+                      className="btn-premium"
+                      style={{ ...styles.smallActionBtn, background: "linear-gradient(135deg, #ef4444, #dc2626)", padding: "7px 12px" }}
+                      onClick={() => deleteSlot(slot.id)}
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
-                <div style={styles.slotActions}>
-                  <button
-                    style={{ ...styles.smallActionBtn, background: "#c62828", color: "#fff" }}
-                    onClick={() => deleteSlot(slot.id)}
-                  >
-                    Delete slot
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-        <section style={styles.panel}>
-          <h3>🔔 Notifications</h3>
-          {notifications.length === 0 ? (
-            <p>No notifications yet.</p>
-          ) : (
-            notifications.map((note) => (
-              <div key={note.id} style={styles.notificationItem}>
-                <p style={{ margin: 0 }}>{note.message}</p>
-                <small>{formatDisplayDateTime(note.created_at)}</small>
-                {!note.is_read && (
-                  <button style={styles.smallActionBtn} onClick={() => markAsRead(note.id)}>
-                    Mark read
-                  </button>
-                )}
-              </div>
-            ))
-          )}
+              );
+            })}
+          </div>
         </section>
+
+        {/* Notifications */}
+        <section className="glass-container animate-fade-in" style={styles.panel}>
+          <h3 style={styles.panelTitle}>🔔 Inbox & Notifications</h3>
+          <div style={styles.scrollList}>
+            {notifications.length === 0 ? (
+              <p style={{ color: "#6b7280", fontStyle: "italic" }}>No notifications yet.</p>
+            ) : (
+              notifications.map((note) => (
+                <div
+                  key={note.id}
+                  style={{
+                    ...styles.notificationRow,
+                    borderLeft: note.is_read ? "3px solid #e2e8f0" : "3px solid #6d28d9",
+                    backgroundColor: note.is_read ? "transparent" : "rgba(109, 40, 217, 0.02)",
+                  }}
+                >
+                  <div style={{ flex: 1 }}>
+                    <p style={{ margin: 0, fontSize: "13px", color: "#1e1b4b" }}>{note.message}</p>
+                    <small style={{ color: "#9ca3af", marginTop: "4px", display: "block" }}>
+                      {formatDisplayDateTime(note.created_at)}
+                    </small>
+                  </div>
+                  {!note.is_read && (
+                    <button style={styles.smallReadBtn} onClick={() => markAsRead(note.id)}>
+                      Mark read
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
@@ -430,114 +530,135 @@ function FacultyDashboard() {
 const styles = {
   container: {
     minHeight: "100vh",
-    padding: "24px",
-    background: "linear-gradient(to right, #5e35b1, #7e57c2)",
-    color: "#fff",
+    padding: "40px 24px",
+    background: "linear-gradient(135deg, #4c1d95, #2e1065)",
+    boxSizing: "border-box",
   },
   headerRow: {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    gap: "16px",
+    marginBottom: "30px",
     flexWrap: "wrap",
+    gap: "20px",
   },
   title: {
     margin: 0,
+    color: "#fff",
+    fontSize: "30px",
+    fontWeight: "700",
   },
   subtitle: {
-    color: "#ede7f6",
+    margin: "4px 0 8px 0",
+    color: "#ddd6fe",
+    fontWeight: "500",
+  },
+  clock: {
+    fontSize: "14px",
+    color: "#ddd6fe",
+    backgroundColor: "rgba(255,255,255,0.08)",
+    padding: "6px 12px",
+    borderRadius: "20px",
+    border: "1px solid rgba(255,255,255,0.1)",
   },
   logoutBtn: {
-    padding: "10px 16px",
-    border: "none",
-    borderRadius: "10px",
-    background: "#b71c1c",
-    color: "#fff",
-    cursor: "pointer",
+    background: "linear-gradient(135deg, #ef4444, #dc2626)",
+    boxShadow: "0 4px 12px rgba(239, 68, 68, 0.15)",
   },
   profileCard: {
-    background: "rgba(255,255,255,0.12)",
-    padding: "18px",
-    borderRadius: "16px",
-    margin: "18px 0",
+    background: "rgba(255, 255, 255, 0.9)",
+    marginBottom: "25px",
+    padding: "20px 24px",
+  },
+  profileGrid: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "30px",
+  },
+  profileText: {
+    margin: 0,
+    fontSize: "14px",
+    color: "#4b5563",
   },
   summaryRow: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-    gap: "12px",
-    marginBottom: "18px",
+    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+    gap: "20px",
+    marginBottom: "35px",
   },
   summaryCard: {
-    background: "rgba(255,255,255,0.12)",
-    padding: "16px",
-    borderRadius: "14px",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: "4px",
+    padding: "20px",
+    textAlign: "center",
+    background: "rgba(255, 255, 255, 0.9)",
+  },
+  summaryNumber: {
+    fontSize: "32px",
+    fontWeight: "700",
+    color: "#6d28d9",
+  },
+  summaryLabel: {
+    fontSize: "14px",
+    color: "#4b5563",
+    fontWeight: "500",
+  },
+  panel: {
+    background: "rgba(255, 255, 255, 0.9)",
+    padding: "24px",
+    display: "flex",
+    flexDirection: "column",
+    boxShadow: "0 8px 32px 0 rgba(0,0,0,0.2)",
+  },
+  panelTitle: {
+    margin: "0 0 20px 0",
+    color: "#1e1b4b",
+    fontSize: "18px",
+    fontWeight: "600",
+  },
+  formGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+    gap: "16px",
+  },
+  formGroup: {
     display: "flex",
     flexDirection: "column",
     gap: "6px",
   },
-  layoutGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
-    gap: "16px",
-    marginBottom: "18px",
+  formLabel: {
+    fontSize: "13px",
+    fontWeight: "600",
+    color: "#4c1d95",
   },
-  panel: {
-    background: "rgba(255,255,255,0.12)",
-    padding: "18px",
-    borderRadius: "16px",
-  },
-  formGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-    gap: "10px",
-  },
-  input: {
-    width: "100%",
-    padding: "10px",
-    borderRadius: "10px",
-    border: "none",
-    boxSizing: "border-box",
-  },
-  primaryBtn: {
-    border: "none",
-    borderRadius: "10px",
-    background: "#1b5e20",
-    color: "#fff",
-    cursor: "pointer",
-    fontWeight: "bold",
-  },
-  requestItem: {
-    borderBottom: "1px solid rgba(255,255,255,0.15)",
-    padding: "10px 0",
-  },
-  statusBadge: {
-    display: "inline-block",
-    padding: "4px 10px",
-    borderRadius: "999px",
-    fontSize: "12px",
-    color: "#fff",
-    fontWeight: "bold",
-  },
-  smallActionBtn: {
-    marginRight: "8px",
-    padding: "7px 10px",
-    border: "none",
-    borderRadius: "8px",
-    cursor: "pointer",
-  },
-  cardGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-    gap: "12px",
-  },
-  slotBlocks: {
+  scrollList: {
+    flex: 1,
+    overflowY: "auto",
+    maxHeight: "380px",
     display: "flex",
     flexDirection: "column",
-    gap: "12px",
+    gap: "14px",
+  },
+  requestItem: {
+    padding: "16px",
+    backgroundColor: "rgba(255, 255, 255, 0.6)",
+    border: "1px solid rgba(255, 255, 255, 0.4)",
+    borderRadius: "14px",
+    display: "flex",
+    flexDirection: "column",
+  },
+  smallActionBtn: {
+    padding: "6px 12px",
+    fontSize: "12px",
+    borderRadius: "8px",
+    boxShadow: "none",
   },
   slotBlock: {
-    background: "rgba(255,255,255,0.1)",
-    padding: "16px",
+    padding: "14px",
+    backgroundColor: "rgba(255, 255, 255, 0.6)",
+    border: "1px solid rgba(255, 255, 255, 0.4)",
     borderRadius: "12px",
     display: "flex",
     alignItems: "center",
@@ -556,16 +677,24 @@ const styles = {
   slotActions: {
     flex: "0 0 auto",
   },
-  weekBlock: {
-    padding: "10px 0",
-    borderBottom: "1px solid rgba(255,255,255,0.15)",
-  },
-  notificationItem: {
+  notificationRow: {
+    padding: "12px 14px",
+    borderRadius: "10px",
     display: "flex",
-    flexDirection: "column",
-    gap: "6px",
-    padding: "10px 0",
-    borderBottom: "1px solid rgba(255,255,255,0.15)",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+  },
+  smallReadBtn: {
+    padding: "5px 10px",
+    border: "none",
+    borderRadius: "8px",
+    background: "rgba(109, 40, 217, 0.08)",
+    color: "#6d28d9",
+    fontWeight: "600",
+    fontSize: "11px",
+    cursor: "pointer",
+    transition: "all 0.2s ease",
   },
 };
 

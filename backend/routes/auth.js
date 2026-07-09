@@ -168,10 +168,9 @@ router.get("/me", authenticateToken, async (req, res) => {
 });
 
 router.get("/faculty-directory", authenticateToken, async (req, res) => {
-  const { department, subject, status } = req.query;
+  const { department, subject, status, date } = req.query;
   const conditions = ["u.role = 'faculty'"];
   const params = [];
-  const havingClauses = [];
 
   if (department) {
     conditions.push("u.department = ?");
@@ -188,65 +187,79 @@ router.get("/faculty-directory", authenticateToken, async (req, res) => {
     params.push(`%${subject}%`);
   }
 
-  if (status) {
-    havingClauses.push("status = ?");
-    params.push(status);
-  }
-
   try {
-    const [rows] = await db.query(
+    // 1. Fetch faculty list matching filters
+    const [facultyRows] = await db.query(
       `SELECT
         u.id AS faculty_id,
         u.name,
         u.email,
         u.department,
-        COALESCE(GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', '), '') AS subjects,
-        (
-          SELECT a.id
-          FROM availability a
-          WHERE a.faculty_id = u.id
-          ORDER BY a.date ASC, a.start_time ASC
-          LIMIT 1
-        ) AS slot_id,
-        COALESCE((
-          SELECT a.status
-          FROM availability a
-          WHERE a.faculty_id = u.id
-          ORDER BY a.date ASC, a.start_time ASC
-          LIMIT 1
-        ), 'not_available') AS status,
-        (
-          SELECT a.start_time
-          FROM availability a
-          WHERE a.faculty_id = u.id
-          ORDER BY a.date ASC, a.start_time ASC
-          LIMIT 1
-        ) AS start_time,
-        (
-          SELECT a.end_time
-          FROM availability a
-          WHERE a.faculty_id = u.id
-          ORDER BY a.date ASC, a.start_time ASC
-          LIMIT 1
-        ) AS end_time,
-        (
-          SELECT a.date
-          FROM availability a
-          WHERE a.faculty_id = u.id
-          ORDER BY a.date ASC, a.start_time ASC
-          LIMIT 1
-        ) AS date
+        COALESCE(GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', '), '') AS subjects
        FROM users u
        LEFT JOIN faculty_subjects fs ON fs.faculty_id = u.id
        LEFT JOIN subjects s ON s.id = fs.subject_id
        WHERE ${conditions.join(" AND ")}
        GROUP BY u.id, u.name, u.email, u.department
-       ${havingClauses.length ? `HAVING ${havingClauses.join(" AND ")}` : ""}
        ORDER BY u.name ASC`,
       params
     );
 
-    res.json(rows);
+    if (facultyRows.length === 0) {
+      return res.json([]);
+    }
+
+    const facultyIds = facultyRows.map(f => f.faculty_id);
+
+    // 2. Fetch availability slots for these faculty
+    const slotConditions = [`faculty_id IN (${facultyIds.map(() => '?').join(', ')})`];
+    const slotParams = [...facultyIds];
+
+    if (status) {
+      slotConditions.push("status = ?");
+      slotParams.push(status);
+    }
+    if (date) {
+      slotConditions.push("date = ?");
+      slotParams.push(date);
+    }
+
+    const [slotRows] = await db.query(
+      `SELECT id, faculty_id, status, start_time, end_time, date
+       FROM availability
+       WHERE ${slotConditions.join(" AND ")}
+       ORDER BY date ASC, start_time ASC`,
+      slotParams
+    );
+
+    // 3. Map slots to faculty
+    const facultyMap = new Map();
+    facultyRows.forEach(row => {
+      facultyMap.set(row.faculty_id, {
+        ...row,
+        availability: []
+      });
+    });
+
+    slotRows.forEach(slot => {
+      const fac = facultyMap.get(slot.faculty_id);
+      if (fac) {
+        fac.availability.push(slot);
+      }
+    });
+
+    let result = Array.from(facultyMap.values());
+
+    // 4. Post-filter based on status and date:
+    if (status === "not_available") {
+      result = result.filter(
+        fac => fac.availability.length === 0 || fac.availability.some(s => s.status === "not_available")
+      );
+    } else if (status || date) {
+      result = result.filter(fac => fac.availability.length > 0);
+    }
+
+    res.json(result);
   } catch (error) {
     console.log(error);
     res.status(500).json({ message: "Could not fetch faculty directory" });

@@ -7,8 +7,9 @@ const db = mysql.createPool({
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
   waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
+  connectionLimit: 20, // Increased from 10 for better concurrency
+  queueLimit: 50,      // Added queue limit for backpressure handling
+  enableKeepAlive: true,
 });
 
 let isInitialized = false;
@@ -140,20 +141,16 @@ const startSlotStatusUpdater = (io) => {
   // Update every minute
   const interval = setInterval(async () => {
     try {
-      const now = new Date();
-      const currentDate = now.toISOString().slice(0, 10);
-      const currentTime = now.toISOString().slice(11, 19);
-
-      // Find slots that have ended and are still marked as available
+      // Find slots that have ended and are still marked as available using database local time
       const [expiredSlots] = await db.query(`
         SELECT id, faculty_id, date, start_time, end_time, status
         FROM availability
         WHERE status = 'available'
         AND (
-          (date < ?)
-          OR (date = ? AND end_time <= ?)
+          (date < CURDATE())
+          OR (date = CURDATE() AND end_time <= CURTIME())
         )
-      `, [currentDate, currentDate, currentTime]);
+      `);
 
       if (expiredSlots.length > 0) {
         console.log(`Updating ${expiredSlots.length} expired slots...`);

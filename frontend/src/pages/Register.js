@@ -22,6 +22,11 @@ function Register() {
 
   const handleRegister = async (event) => {
     event.preventDefault();
+    if (!form.name.trim() || !form.email.trim() || !form.password.trim()) {
+      alert("Please fill all required fields.");
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -45,74 +50,103 @@ function Register() {
 
   return (
     <div style={styles.container}>
-      <form style={styles.card} onSubmit={handleRegister}>
+      <div className="glass-container animate-fade-in" style={styles.card}>
         <h2 style={styles.title}>Create Account 🚀</h2>
+        <p style={styles.subtitle}>Join Faculty Availability System</p>
 
-        <input
-          name="name"
-          placeholder="Full name"
-          style={styles.input}
-          value={form.name}
-          onChange={handleChange}
-          required
-        />
+        <form style={styles.form} onSubmit={handleRegister}>
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>Full Name</label>
+            <input
+              name="name"
+              placeholder="e.g. John Doe"
+              className="input-premium"
+              value={form.name}
+              onChange={handleChange}
+              required
+            />
+          </div>
 
-        <input
-          name="email"
-          type="email"
-          placeholder="Email"
-          style={styles.input}
-          value={form.email}
-          onChange={handleChange}
-          required
-        />
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>Email Address</label>
+            <input
+              name="email"
+              type="email"
+              placeholder="e.g. user@test.com"
+              className="input-premium"
+              value={form.email}
+              onChange={handleChange}
+              required
+            />
+          </div>
 
-        <input
-          name="password"
-          type="password"
-          placeholder="Password"
-          style={styles.input}
-          value={form.password}
-          onChange={handleChange}
-          required
-        />
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>Password</label>
+            <input
+              name="password"
+              type="password"
+              placeholder="••••••••"
+              className="input-premium"
+              value={form.password}
+              onChange={handleChange}
+              required
+            />
+          </div>
 
-        <input
-          name="department"
-          placeholder="Department"
-          style={styles.input}
-          value={form.department}
-          onChange={handleChange}
-        />
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>Department</label>
+            <input
+              name="department"
+              placeholder="e.g. Computer Science"
+              className="input-premium"
+              value={form.department}
+              onChange={handleChange}
+            />
+          </div>
 
-        <select
-          name="role"
-          style={styles.input}
-          value={form.role}
-          onChange={handleChange}
-        >
-          <option value="student">Student</option>
-          <option value="faculty">Faculty</option>
-        </select>
+          <div style={styles.inputGroup}>
+            <label style={styles.label}>Account Role</label>
+            <select
+              name="role"
+              className="input-premium"
+              value={form.role}
+              onChange={handleChange}
+              style={{ cursor: "pointer" }}
+            >
+              <option value="student">Student</option>
+              <option value="faculty">Faculty</option>
+            </select>
+          </div>
 
-        {form.role === "faculty" && (
-          <textarea
-            name="subjects"
-            placeholder="Subjects (comma separated, e.g. DBMS, AI, Networks)"
-            style={{ ...styles.input, minHeight: "90px", resize: "vertical" }}
-            value={form.subjects}
-            onChange={handleChange}
-          />
-        )}
+          {form.role === "faculty" && (
+            <div style={styles.inputGroup} className="animate-fade-in">
+              <label style={styles.label}>Teaching Subjects</label>
+              <textarea
+                name="subjects"
+                placeholder="Comma separated, e.g. DBMS, AI, Networks"
+                className="input-premium"
+                style={{ minHeight: "80px", resize: "vertical" }}
+                value={form.subjects}
+                onChange={handleChange}
+                required
+              />
+            </div>
+          )}
 
-        <button style={styles.button} type="submit" disabled={loading}>
-          {loading ? "Creating account..." : "Register"}
-        </button>
+          <button
+            type="submit"
+            className="btn-premium"
+            style={styles.button}
+            disabled={loading}
+          >
+            {loading ? "Creating account..." : "Register"}
+          </button>
+        </form>
 
-        <p style={{ marginTop: "10px" }}>
-          Already have an account? <Link to="/">Login</Link>
+        <p style={styles.footerText}>
+          Already have an account? <Link to="/" style={styles.link}>Login</Link>
         </p>
-      </form>
+      </div>
     </div>
   );
 }
@@ -123,40 +157,60 @@ const styles = {
     display: "flex",
     justifyContent: "center",
     alignItems: "center",
-    padding: "24px",
-    background: "linear-gradient(135deg, #f48fb1, #81c784)",
+    background: "linear-gradient(135deg, #fbcfe8, #ddd6fe, #c084fc)",
+    padding: "40px 20px",
+    boxSizing: "border-box",
   },
   card: {
     width: "100%",
     maxWidth: "460px",
-    background: "rgba(255,255,255,0.14)",
-    padding: "32px",
-    borderRadius: "20px",
-    backdropFilter: "blur(10px)",
-    boxShadow: "0 8px 32px rgba(0,0,0,0.2)",
-    color: "#fff",
+    textAlign: "center",
+    padding: "40px 30px",
   },
   title: {
-    marginBottom: "16px",
+    margin: "0 0 8px 0",
+    color: "#1e1b4b",
+    fontSize: "28px",
+    fontWeight: "700",
   },
-  input: {
-    width: "100%",
-    padding: "12px",
-    margin: "10px 0",
-    borderRadius: "10px",
-    border: "none",
-    outline: "none",
-    boxSizing: "border-box",
+  subtitle: {
+    margin: "0 0 30px 0",
+    color: "#4b5563",
+    fontSize: "15px",
+  },
+  form: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "18px",
+    textAlign: "left",
+  },
+  inputGroup: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+  },
+  label: {
+    fontSize: "13px",
+    fontWeight: "600",
+    color: "#4c1d95",
+    marginLeft: "4px",
   },
   button: {
-    width: "100%",
-    padding: "12px",
-    borderRadius: "10px",
-    border: "none",
-    background: "#7c1b49",
-    color: "#fff",
-    fontWeight: "bold",
-    cursor: "pointer",
+    marginTop: "10px",
+    padding: "14px",
+    fontSize: "16px",
+  },
+  footerText: {
+    marginTop: "24px",
+    marginBottom: "0",
+    fontSize: "14px",
+    color: "#4b5563",
+  },
+  link: {
+    color: "#6d28d9",
+    fontWeight: "600",
+    textDecoration: "none",
+    transition: "color 0.2s ease",
   },
 };
 

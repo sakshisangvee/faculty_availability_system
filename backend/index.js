@@ -17,6 +17,19 @@ const io = new Server(server, {
 
 app.use(cors());
 app.use(express.json());
+
+// Request logging middleware for performance monitoring
+app.use((req, res, next) => {
+  req.startTime = Date.now();
+  res.on("finish", () => {
+    const duration = Date.now() - req.startTime;
+    if (duration > 1000) {
+      console.log(`⚠️  Slow request: ${req.method} ${req.path} took ${duration}ms`);
+    }
+  });
+  next();
+});
+
 app.use((req, res, next) => {
   req.io = io;
   next();
@@ -48,6 +61,13 @@ app.get("/", (req, res) => {
 
 io.on("connection", (socket) => {
   console.log(`Socket connected: ${socket.id}`);
+
+  socket.on("joinUser", (userId) => {
+    if (userId) {
+      socket.join(`user:${userId}`);
+      console.log(`User ${userId} joined room: user:${userId}`);
+    }
+  });
 
   socket.on("disconnect", () => {
     console.log(`Socket disconnected: ${socket.id}`);
